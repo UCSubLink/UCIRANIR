@@ -16,6 +16,11 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    env:
+      # نسخه Xray را اینجا پین کنید، مثلاً v26.x.y
+      # آخرین ریلیزی که قبل از ۲۲ دسامبر ۲۰۲۶ منتشر شده را از
+      # https://github.com/XTLS/Xray-core/releases انتخاب کنید.
+      XRAY_VERSION: "v26.11.9"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -25,9 +30,13 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install Xray-core
+      - name: Install Xray-core (pinned)
         run: |
-          curl -sSL -o /tmp/xray.zip https://github.com/XTLS/Xray-core/releases/latest/download/Xray-linux-64.zip
+          if [ -z "$XRAY_VERSION" ]; then
+            echo "XRAY_VERSION is not set. Pin a release tag in the env block." >&2
+            exit 1
+          fi
+          curl -sSL -o /tmp/xray.zip "https://github.com/XTLS/Xray-core/releases/download/${XRAY_VERSION}/Xray-linux-64.zip"
           mkdir -p /tmp/xray
           unzip -o /tmp/xray.zip -d /tmp/xray
           sudo install -m 755 /tmp/xray/xray /usr/local/bin/xray
@@ -46,6 +55,17 @@ jobs:
         env:
           CONC: "12"
         run: python3 scripts/test_xray.py
+
+      - name: Guard against zero healthy configs
+        run: |
+          python3 - <<'EOF'
+          import json, pathlib, sys
+          res = json.loads(pathlib.Path("/tmp/ucsub/results.json").read_text(encoding="utf-8"))
+          healthy = sum(1 for r in res if r["ok"])
+          print(f"[guard] healthy: {healthy} / {len(res)}")
+          if healthy == 0:
+              sys.exit("[guard] zero healthy configs; refusing to commit state or output")
+          EOF
 
       - name: Score and select
         run: python3 scripts/score.py
